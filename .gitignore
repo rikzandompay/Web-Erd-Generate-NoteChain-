@@ -32,3 +32,16 @@ dist-ssr
 api/.local.db
 reports/
 research_notes/
+
+# Internal notes: PRD drafts, design notes, etc. README.md stays public.
+*.md
+!README.md
+
+# AI agent tool configs/settings (Claude Code, Cursor, Windsurf, Copilot, …)
+.claude/
+CLAUDE.md
+AGENTS.md
+.cursor/
+.cursorrules
+.windsurfrules
+.clinerules

@@ -87,6 +87,10 @@ def test_the_model_is_asked_only_for_mvp_features_with_the_prd_as_context(monkey
     assert 'Laporan Bulanan' not in request                          # phase 2 is not part of the MVP
     assert 'Tabel database: donatur, donasi' in request and 'POST /api/donasi' in request
     assert 'actor Donatur' in request                                # actors from the PRD's use case
+    # the same flow, tables and endpoints the tasks are made from
+    assert '=== Verifikasi Donasi\nUse case: Verifikasi Donasi' in request
+    assert '- Terima atau tolak donasi: tabel donasi, endpoint PATCH /api/donasi/{id}/verifikasi' in request
+    assert 'Alur (Admin): Admin membuka daftar donasi berstatus menunggu.' in request
 
 
 def test_broken_text_gets_one_repair_and_leftovers_are_listed(monkeypatch):

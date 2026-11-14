@@ -121,13 +121,13 @@ PLAN_EXAMPLE = {
                                   'Saat admin memverifikasi donasi, API memperbarui status lalu mengirim email ke donatur. '
                                   'Laporan dibaca langsung dari donasi berstatus terverifikasi, sehingga tidak ada data ganda.'),
         'user_flows': [
-            {'name': 'Mengirim donasi', 'actor': 'Donatur',
+            {'name': 'Mengirim donasi', 'feature': 'Pencatatan Donasi', 'actor': 'Donatur',
              'steps': ['Donatur membuka halaman donasi.', 'Donatur mengisi nama, email, dan jumlah.',
                        'Donatur mengunggah bukti transfer lalu menekan Kirim.',
                        'Sistem menyimpan donasi berstatus menunggu dan menampilkan nomor donasi.'],
              'edge_cases': ['Jumlah 0 atau kosong: form menampilkan pesan dan tidak terkirim.',
                             'File lebih dari 2 MB: unggahan ditolak dengan pesan ukuran maksimal.']},
-            {'name': 'Memverifikasi donasi', 'actor': 'Admin',
+            {'name': 'Memverifikasi donasi', 'feature': 'Verifikasi Donasi', 'actor': 'Admin',
              'steps': ['Admin membuka daftar donasi berstatus menunggu.', 'Admin membuka bukti transfer dan mencocokkannya dengan mutasi bank.',
                        'Admin memilih Terima atau Tolak beserta catatan.', 'Sistem memperbarui status dan mengirim email ke donatur.'],
              'edge_cases': ['Donasi sudah diverifikasi admin lain: sistem menampilkan status terbaru dan tidak mengubahnya lagi.']},
@@ -174,18 +174,47 @@ PLAN_EXAMPLE = {
 
 TASKS_EXAMPLE = {
     'tasks': [
-        {'id': 'T01', 'title': 'Buat tabel donatur dan donasi', 'description': 'Migrasi sesuai DDL di PRD.',
-         'depends_on': [], 'files': ['db/migrations/001_init.sql'], 'acceptance': ['Migrasi jalan tanpa error']},
-        {'id': 'T02', 'title': 'Endpoint POST /api/donasi', 'description': 'Validasi jumlah dan donatur, simpan status menunggu.',
+        {'id': 'T01', 'title': 'Buat tabel donatur dan donasi',
+         'description': 'Migrasi database yang membuat tabel donatur dan donasi persis seperti skema SQL di PRD (ERD), '
+                        'termasuk foreign key donasi.donatur_id ke donatur.id.',
+         'feature': '', 'usecase': '', 'tables': ['donatur', 'donasi'], 'endpoints': [],
+         'steps': ['Salin CREATE TABLE donatur dan donasi dari skema SQL ke file migrasi.',
+                   'Jalankan migrasi di database lokal.'],
+         'depends_on': [], 'files': ['db/migrations/001_init.sql'],
+         'acceptance': ['Migrasi jalan tanpa error', 'Kolom donasi.status berisi menunggu bila tidak diisi']},
+        {'id': 'T02', 'title': 'Endpoint POST /api/donasi',
+         'description': 'Menyimpan donasi baru dari form donatur dengan status menunggu, sesuai use case Input Donasi.',
+         'feature': 'Pencatatan Donasi', 'usecase': 'Input Donasi', 'tables': ['donasi', 'donatur'],
+         'endpoints': ['POST /api/donasi'],
+         'steps': ['Validasi jumlah lebih dari 0 dan donatur_id ada di tabel donatur.',
+                   'Simpan baris baru di tabel donasi dengan status menunggu dan tautan bukti_transfer.',
+                   'Kembalikan id dan status donasi.'],
          'depends_on': ['T01'], 'files': ['api/donasi.py', 'api/test_donasi.py'],
          'acceptance': ['Jumlah <= 0 ditolak 400', 'Donatur tidak ada ditolak 404']},
         {'id': 'T03', 'title': 'Daftar dan verifikasi donasi',
-         'description': 'GET /api/donasi dengan saringan status, dan PATCH /api/donasi/{id}/verifikasi yang mengirim email.',
+         'description': 'Admin melihat donasi masuk lalu menerima atau menolaknya, sesuai use case Verifikasi Donasi.',
+         'feature': 'Verifikasi Donasi', 'usecase': 'Verifikasi Donasi', 'tables': ['donasi', 'donatur'],
+         'endpoints': ['GET /api/donasi', 'PATCH /api/donasi/{id}/verifikasi'],
+         'steps': ['GET /api/donasi membaca tabel donasi dan bisa disaring per status.',
+                   'PATCH /api/donasi/{id}/verifikasi mengubah status dan catatan_verifikasi; tolak bila status bukan menunggu.',
+                   'Kirim email hasil verifikasi ke alamat donatur.email.'],
          'depends_on': ['T02'], 'files': ['api/donasi.py', 'api/test_donasi.py'],
          'acceptance': ['Donasi ditolak tersimpan beserta catatan', 'Email terkirim ke donatur']},
-        {'id': 'T04', 'title': 'Form donasi dan halaman verifikasi', 'description': 'Form unggah bukti dan tabel verifikasi admin.',
-         'depends_on': ['T03'], 'files': ['src/components/FormDonasi.jsx', 'src/components/Verifikasi.jsx'],
-         'acceptance': ['Pesan sukses tampil setelah kirim']},
+        {'id': 'T04', 'title': 'Halaman form donasi',
+         'description': 'Halaman tempat Donatur mengisi form dan mengunggah bukti transfer, memanggil POST /api/donasi.',
+         'feature': 'Pencatatan Donasi', 'usecase': 'Input Donasi', 'tables': [], 'endpoints': ['POST /api/donasi'],
+         'steps': ['Buat form nama, email, jumlah, dan unggah bukti transfer.',
+                   'Kirim ke POST /api/donasi lalu tampilkan nomor donasi.'],
+         'depends_on': ['T02'], 'files': ['src/pages/FormDonasi.jsx'],
+         'acceptance': ['Pesan sukses dan nomor donasi tampil setelah kirim']},
+        {'id': 'T05', 'title': 'Halaman verifikasi admin',
+         'description': 'Tabel donasi berstatus menunggu dengan tombol Terima dan Tolak untuk Admin.',
+         'feature': 'Verifikasi Donasi', 'usecase': 'Verifikasi Donasi', 'tables': [],
+         'endpoints': ['GET /api/donasi', 'PATCH /api/donasi/{id}/verifikasi'],
+         'steps': ['Muat daftar dari GET /api/donasi dengan saringan status menunggu.',
+                   'Tombol Tolak meminta catatan sebelum memanggil PATCH /api/donasi/{id}/verifikasi.'],
+         'depends_on': ['T03'], 'files': ['src/pages/Verifikasi.jsx'],
+         'acceptance': ['Tolak tanpa catatan tidak bisa dikirim', 'Status di tabel berubah setelah verifikasi']},
     ],
     'assumptions': [],
 }
@@ -266,7 +295,7 @@ CONTOH
 PLAN = '''\
 TAHAP 2: PRD (RENCANA)
 Susun rencana teknis dari ide yang sudah dirumuskan. Skema JSON:
-{"plan": {"user_journey": [str], "user_flows": [{"name": str, "actor": str, "steps": [str], "edge_cases": [str]}],
+{"plan": {"user_journey": [str], "user_flows": [{"name": str, "feature": str, "actor": str, "steps": [str], "edge_cases": [str]}],
           "usecase_text": str, "architecture_overview": str,
           "architecture": [{"layer": str, "choice": str, "reason": str}],
           "ddl": str, "entities": [{"name": str, "purpose": str}],
@@ -277,7 +306,8 @@ Susun rencana teknis dari ide yang sudah dirumuskan. Skema JSON:
  "assumptions": [str]}
 SEMUA BAGIAN HARUS SINKRON DENGAN HASIL TAHAP 1; aplikasi memeriksa setiap aturan di bawah dan menolak yang tidak cocok.
 - user_journey: langkah bernomor implisit, satu kalimat per langkah, dari sudut pandang pengguna.
-- user_flows: satu alur rinci untuk setiap fitur phase 1 (actor = nama persis dari target_users): 4 sampai 8 steps
+- user_flows: satu alur rinci untuk setiap fitur phase 1 (feature = nama fitur phase 1 persis, actor = nama persis
+  dari target_users): 4 sampai 8 steps
   berupa kalimat lengkap termasuk apa yang dilakukan sistem, dan 1 sampai 3 edge_cases (kondisi gagal atau khusus
   beserta respons sistem).
 - architecture_overview: 2 paragraf yang menjelaskan alur data antar-lapisan (browser, API, database, layanan luar),
@@ -312,14 +342,27 @@ CONTOH
 TASKS = '''\
 TAHAP 3: TASK (FITUR)
 Pecah rencana menjadi task atomik yang dikerjakan AI coding agent satu per satu. Skema JSON:
-{"tasks": [{"id": str, "title": str, "description": str, "depends_on": [str], "files": [str], "acceptance": [str]}],
+{"tasks": [{"id": str, "title": str, "description": str, "feature": str, "usecase": str, "tables": [str],
+            "endpoints": [str], "steps": [str], "depends_on": [str], "files": [str], "acceptance": [str]}],
  "assumptions": [str]}
+TASK HARUS SAMA DENGAN DIAGRAM. Diagram dibuat dari tahap 2: ERD dari ddl, use case dari usecase_text, sequence dan
+activity dari user_flows dan coverage. Aplikasi memeriksa setiap rujukan di bawah dan menolak yang tidak cocok:
+- feature: nama fitur Fase 1 persis seperti tahap 1; "" untuk task fondasi (setup, migrasi, deploy).
+- usecase: nama use case persis seperti di usecase_text yang dikerjakan task ini; "" untuk task fondasi.
+  SETIAP use case di usecase_text minimal punya satu task.
+- tables: nama tabel persis dari ddl yang dibuat, dibaca, atau diubah task ini. Jangan memakai tabel atau kolom
+  yang tidak ada di ddl. SETIAP tabel di ddl harus muncul di tables minimal satu task (biasanya task migrasi).
+- endpoints: "METHOD /path" persis seperti di api yang dibuat atau dipanggil task ini. Jangan mengarang endpoint baru.
+  SETIAP endpoint di api harus dikerjakan oleh satu task.
+- steps: 2 sampai 5 langkah konkret, mengikuti urutan alur di user_flows (dan diagram sequence/activity bila diberikan):
+  sebut nama tabel, kolom, endpoint, dan halaman yang sama dengan diagram.
+- description: 1 sampai 2 kalimat, apa yang dibuat dan untuk aktor siapa.
 - id berurutan T01, T02, ... dan unik.
 - depends_on hanya berisi id task lain yang harus selesai lebih dulu. Tidak boleh melingkar.
 - Satu task = satu perubahan kecil yang bisa dites, menyentuh 1 sampai 3 file.
-- acceptance: 1 sampai 3 kriteria yang bisa dicek (test lulus, respons tertentu, tampilan tertentu).
+- acceptance: 1 sampai 3 kriteria yang bisa dicek (test lulus, respons tertentu, tampilan tertentu), diambil dari
+  acceptance fitur dan edge_cases di user_flows.
 - Urutan: database, lalu backend beserta test-nya, lalu frontend, lalu pengujian menyeluruh dan deploy.
-- SETIAP endpoint di api tahap 2 harus dikerjakan oleh satu task, dan path-nya ditulis persis di title atau description task itu.
 - Jumlah task paling banyak {max_tasks}. Untuk pengguna pemula buat task lebih kecil dengan deskripsi lebih jelas.
 
 CONTOH

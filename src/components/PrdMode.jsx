@@ -619,12 +619,17 @@ export default function PrdMode({ account }) {
   };
 
   const buildTasks = async () => {
-    if (made.tasks !== source.tasks || !tasks) {
-      const data = await call('tasks', { input: payload, idea, plan });
+    // Sequence and activity texts of the diagram bundle made from this same plan, so the tasks follow the
+    // diagrams; when they change, the tasks are made again.
+    const cached = bundleCache.current;
+    const diagrams = cached.source === bundleSource && cached.result?.texts ? cached.result.texts : null;
+    const key = diagrams ? JSON.stringify([payload, idea, plan, diagrams]) : source.tasks;
+    if (made.tasks !== key || !tasks) {
+      const data = await call('tasks', { input: payload, idea, plan, diagrams });
       if (!data) return;
       const assumptions = { ...draft.assumptions, tasks: data.assumptions };
       const checks = draft.checks || {};
-      const next = { tasks: data.tasks, problems: data.problems, assumptions, made: { ...made, tasks: source.tasks } };
+      const next = { tasks: data.tasks, problems: data.problems, assumptions, made: { ...made, tasks: key } };
       update(next);
       // Every finished PRD is kept as a version, so an earlier one can be read again
       setBusy(true);
@@ -982,6 +987,7 @@ export default function PrdMode({ account }) {
               <p className="m-0 text-muted">
                 Paket lengkap berisi ERD, Class Diagram, Kamus Data, Use Case, serta Sequence dan Activity untuk {mvpCount} fitur
                 Fase 1, dalam satu file .drawio. Sequence dan Activity ditulis AI, biasanya 15 sampai 60 detik.
+                Buat paketnya sebelum lanjut ke Task, supaya langkah setiap task mengikuti alur di diagram.
               </p>
               <details>
                 <summary className="flex min-h-[44px] cursor-pointer items-center text-muted hover:text-ink">Lihat atau ubah skema SQL</summary>

@@ -69,12 +69,57 @@ def test_names_compare_without_case_spaces_or_parameter_style():
 
 def test_every_endpoint_must_be_built_by_a_task():
     tasks = prd.order_tasks(TASKS_EXAMPLE['tasks'])[0]
-    assert tasks_consistency(plan(), tasks) == []
-    tasks[2]['description'] = 'Halaman daftar donasi.'
+    assert tasks_consistency(plan(), tasks, idea()) == []
+    tasks = [t for t in tasks if t['id'] != 'T05']
+    tasks[2].update(description='Halaman daftar donasi.', steps=[], endpoints=[])
     assert tasks_consistency(plan(), tasks) == ['Endpoint "GET /api/donasi" belum dikerjakan di task mana pun.',
                                                 'Endpoint "PATCH /api/donasi/{id}/verifikasi" belum dikerjakan di task mana pun.']
     tasks[2]['description'] = 'PATCH /api/donasi/12/verifikasi dan GET /api/donasi'          # a value in place of {id}
     assert tasks_consistency(plan(), tasks) == []
+
+
+def test_tasks_must_use_the_names_in_the_diagrams():
+    tasks = prd.order_tasks(TASKS_EXAMPLE['tasks'])[0]
+    tasks[1].update(tables=['donasi', 'pembayaran'], usecase='Bayar Donasi', feature='Laporan Bulanan',
+                    steps=['Panggil POST /api/bayar.', 'Lalu GET /api/donasi?status=menunggu.'],
+                    endpoints=['POST /api/donasi', 'DELETE /api/donasi/{id}'])
+    problems = tasks_consistency(plan(), tasks, idea())
+    assert problems == ['T02 memakai tabel "pembayaran" yang tidak ada di skema SQL (ERD).',
+                        'T02 menyebut endpoint "DELETE /api/donasi/{id}" yang tidak ada di API Spec.',
+                        'T02 menyebut endpoint "POST /api/bayar" yang tidak ada di API Spec.',
+                        'T02 merujuk use case "Bayar Donasi" yang tidak ada di diagram use case.',
+                        'T02 merujuk fitur "Laporan Bulanan" yang bukan fitur Fase 1.']
+
+
+def test_every_table_and_use_case_needs_a_task():
+    tasks = prd.order_tasks(TASKS_EXAMPLE['tasks'])[0]
+    for t in tasks:
+        t['tables'] = [x for x in t['tables'] if x != 'donatur']
+        if t['usecase'] == 'Input Donasi':
+            t['usecase'] = ''
+    assert tasks_consistency(plan(), tasks, idea()) == [
+        'Tabel "donatur" di ERD belum dibuat di task mana pun (isi kolom tables).',
+        'Use case "Input Donasi" belum punya task (isi kolom usecase).']
+
+
+def test_every_mvp_feature_needs_its_flow():
+    p = plan()
+    p['user_flows'][1]['feature'] = 'Laporan Bulanan'
+    problems = plan_consistency(idea(), p)
+    assert 'Alur "Memverifikasi donasi" dikaitkan ke "Laporan Bulanan", yang bukan fitur Fase 1.' in problems
+    assert 'Fitur Fase 1 "Verifikasi Donasi" belum punya alur di user_flows (isi kolom feature).' in problems
+
+
+def test_tasks_are_asked_with_the_diagrams_as_reference(monkeypatch):
+    seen = fake_model(monkeypatch, TASKS_EXAMPLE)
+    out = prd.prd_tasks(INPUT, IDEA_EXAMPLE['idea'], PLAN_EXAMPLE['plan'], 'v',
+                        {'sequence': '=== Pencatatan Donasi\nactor Donatur', 'activity': '', 'junk': 'x'})
+    content = seen[0][-1]['content']
+    assert '- donasi: id, donatur_id, jumlah, status, bukti_transfer, catatan_verifikasi' in content
+    assert '- Donatur -> Input Donasi (fitur Pencatatan Donasi)' in content
+    assert '- Admin, Bank -> Verifikasi Donasi (fitur Verifikasi Donasi)' in content
+    assert 'SEQUENCE DIAGRAM YANG SUDAH DIBUAT' in content and 'ACTIVITY DIAGRAM' not in content
+    assert out['problems'] == [] and out['tasks'][1]['usecase'] == 'Input Donasi'
 
 
 def test_traceability_rows():

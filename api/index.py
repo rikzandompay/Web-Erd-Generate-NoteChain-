@@ -8,6 +8,7 @@ FastAPI application
   • POST /api/chat     — a plain-language request → UML text from an AI model, built into a diagram
   • POST /api/prd/...  — idea → plan → tasks: a PRD in three AI stages, plus its Markdown (see prd.py)
   • POST /api/prd/diagrams — every diagram of a PRD in one .drawio (see prd_diagrams.py)
+  • POST /api/prd/prompts  — prompts for an AI coding agent from a finished PRD (see prd_prompts.py)
   • /api/auth/...      — sign in with Google, who is signed in, sign out (see auth.py)
   • /api/plans/...     — the signed-in user's saved PRDs and every version of them (see db.py)
 """
@@ -34,6 +35,7 @@ from uml import DIAGRAM_BUILDERS, generate_uml  # type: ignore
 from fixer import fix_text  # type: ignore
 from codegen import TARGETS as CODE_TARGETS, generate_code  # type: ignore
 from prd_diagrams import build_diagram_bundle  # type: ignore
+from prd_prompts import agent_prompts  # type: ignore
 from prd import prd_idea, prd_plan, prd_questions, prd_tasks, render_prd_markdown, slug  # type: ignore
 import auth  # type: ignore
 import db  # type: ignore
@@ -212,6 +214,7 @@ class PrdRequest(BaseModel):
     idea: dict | None = None
     plan: dict | None = None
     tasks: list | None = None
+    diagrams: dict | None = None        # sequence and activity texts of the diagram bundle, when made
     assumptions: list = []
     issues: list = []
 
@@ -247,7 +250,7 @@ async def prd_plan_stage(request: Request, body: PrdRequest):
 async def prd_tasks_stage(request: Request, body: PrdRequest):
     """Stage 3: atomic tasks in dependency order."""
     try:
-        return prd_tasks(body.input, body.idea or {}, body.plan or {}, visitor_of(request))
+        return prd_tasks(body.input, body.idea or {}, body.plan or {}, visitor_of(request), body.diagrams)
     except ChatError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc))
 
@@ -267,6 +270,12 @@ async def prd_markdown(body: PrdRequest):
     state = body.model_dump()
     name = (body.idea or {}).get('product_name', '')
     return {'markdown': render_prd_markdown(state, date.today().isoformat()), 'file_name': f'PRD-{slug(name)}.md'}
+
+
+@app.post('/api/prd/prompts')
+async def prd_agent_prompts(body: PrdRequest):
+    """Prompts for an AI coding agent: project rules, one message for every task, and one prompt per task; no AI involved."""
+    return agent_prompts(body.model_dump())
 
 
 # ── Accounts and saved PRDs ──────────────────────────────────────────────────

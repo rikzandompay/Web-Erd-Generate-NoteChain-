@@ -50,12 +50,44 @@ def _request(kind: str, idea: dict[str, Any], plan: dict[str, Any], features: li
         'Tabel database: ' + ', '.join(e['name'] for e in plan.get('entities') or []),
         'Endpoint API: ' + '; '.join(f"{a['method']} {a['path']}" for a in plan.get('api') or []),
     ]
+    lines += _feature_details(plan, features)
     if kind == 'sequence':
         lines.append('Pakai aktor dari use case sebagai actor, halaman atau aplikasi sebagai boundary, '
-                     'controller atau endpoint sebagai control, dan tabel database sebagai entity.')
+                     'controller atau endpoint sebagai control, dan tabel database sebagai entity. '
+                     'Nama entity = nama tabel persis, dan pesan ke control menyebut endpoint persis seperti di atas.')
     else:
-        lines.append('Pakai aktor dari use case dan Sistem sebagai swimlane.')
+        lines.append('Pakai aktor dari use case dan Sistem sebagai swimlane. Langkah aktivitas mengikuti urutan alur di atas.')
     return '\n'.join(lines)
+
+
+def _feature_details(plan: dict[str, Any], features: list[dict[str, Any]]) -> list[str]:
+    """Per feature: its use cases, the flow written in the PRD, and the tables and endpoints of each sub-feature."""
+    def key(text: str) -> str:
+        return ' '.join(str(text).lower().split())
+
+    usecases: dict[str, list[str]] = {}
+    for m in plan.get('usecase_features') or []:
+        usecases.setdefault(key(m['feature']), []).append(m['usecase'])
+    coverage = {key(c['sub_feature']): c for c in plan.get('coverage') or []}
+    flows = plan.get('user_flows') or []
+    flow_of = {key(fl['feature']): fl for fl in flows if fl.get('feature')}
+    if not flow_of and len(flows) == len(features):      # a plan from before flows named their feature: one per feature, in order
+        flow_of = {key(f['name']): fl for f, fl in zip(features, flows)}
+    out = ['', 'ALUR PER FITUR (diagram harus mengikuti alur, tabel, dan endpoint ini):']
+    for f in features:
+        out.append(f"=== {f['name']}")
+        if usecases.get(key(f['name'])):
+            out.append('Use case: ' + ', '.join(usecases[key(f['name'])]))
+        for sub in f.get('sub_features') or []:
+            c = coverage.get(key(sub))
+            if c:
+                out.append(f"- {sub}: tabel {', '.join(c['tables']) or '-'}, endpoint {c['endpoint'] or '-'}")
+        flow = flow_of.get(key(f['name']))
+        if flow:
+            out.append(f"Alur ({flow['actor'] or 'aktor'}): " + ' '.join(flow['steps']))
+            if flow['edge_cases']:
+                out.append('Kondisi khusus: ' + ' '.join(flow['edge_cases']))
+    return out
 
 
 def _write(kind: str, idea: dict[str, Any], plan: dict[str, Any], features: list[dict[str, Any]], prefix: str,

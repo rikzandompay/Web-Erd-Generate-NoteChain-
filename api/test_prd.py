@@ -195,7 +195,11 @@ def test_markdown_has_every_section_in_order():
     assert md.split('## 1. Ringkasan\n\n', 1)[1].startswith('DonasiKu adalah aplikasi web')
     assert md.startswith('# PRD: DonasiKu') and '| Tanggal | 2026-10-25 |' in md
     assert '```sql\nCREATE TABLE donatur' in md and '### `POST /api/donasi`' in md
-    assert '| T02 | Endpoint POST /api/donasi | T01 |' in md
+    assert '| T02 | Endpoint POST /api/donasi | Pencatatan Donasi / Input Donasi | T01 |' in md
+    assert '| T01 | Buat tabel donatur dan donasi | Fondasi | - |' in md
+    assert '#### T03. Daftar dan verifikasi donasi' in md and '- **Tabel:** `donasi`, `donatur`' in md
+    assert '- **Endpoint:** `GET /api/donasi`, `PATCH /api/donasi/{id}/verifikasi`' in md
+    assert '**Langkah:**\n\n1. GET /api/donasi membaca tabel donasi' in md and '**Kriteria selesai:**' in md
 
 
 def test_markdown_marks_missing_stages_and_tool_section_only_when_needed():
@@ -406,3 +410,11 @@ def test_call_model_uses_the_model_it_is_given(monkeypatch):
     assert sent['model'] == 'cc/claude-opus-5'
     chat.call_model([{'role': 'user', 'content': 'x'}], 'PRD_AI')
     assert sent['model'] == 'default/model'
+
+
+def test_tasks_from_before_the_diagram_links_still_render():
+    old = [{'id': 'T01', 'title': 'Buat tabel', 'description': 'Migrasi.', 'depends_on': [], 'files': ['a.sql'],
+            'acceptance': ['Jalan']}, {'id': 'T02', 'title': 'API', 'depends_on': ['T01']}]
+    md = prd.render_prd_markdown({'input': INPUT, 'idea': IDEA_EXAMPLE['idea'], 'plan': PLAN_EXAMPLE['plan'], 'tasks': old})
+    assert '| ID | Judul | Bergantung |' in md and '| T02 | API | T01 |' in md
+    assert '#### T01. Buat tabel\n\nMigrasi.\n\n- **File:** `a.sql`' in md and 'Fitur / Use case' not in md

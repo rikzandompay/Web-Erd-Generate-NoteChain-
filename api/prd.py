@@ -259,7 +259,7 @@ def normalize_plan(answer: dict[str, Any]) -> dict[str, Any]:
     plan = answer.get('plan') if isinstance(answer.get('plan'), dict) else {}
     out = {
         'user_journey': _strings(plan.get('user_journey'), 20),
-        'user_flows': _records(plan.get('user_flows'), {'name': 120, 'actor': 60},
+        'user_flows': _records(plan.get('user_flows'), {'name': 120, 'feature': 120, 'actor': 60},
                                {'steps': 12, 'edge_cases': 6}, limit=12),
         'usecase_text': str(plan.get('usecase_text') or '').strip(),
         'architecture_overview': _text(plan.get('architecture_overview'), 2500),
@@ -331,6 +331,9 @@ def order_tasks(raw: list[Any]) -> tuple[list[dict[str, Any]], list[str]]:
             continue
         seen.add(tid)
         tasks.append({'id': tid, 'title': _text(t.get('title'), 200), 'description': _text(t.get('description'), 800),
+                      'feature': _text(t.get('feature'), 120), 'usecase': _text(t.get('usecase'), 120),
+                      'tables': _strings(t.get('tables'), 12), 'endpoints': _strings(t.get('endpoints'), 8),
+                      'steps': _strings(t.get('steps'), 8),
                       'depends_on': _strings(t.get('depends_on'), 20), 'files': _strings(t.get('files'), 10),
                       'acceptance': _strings(t.get('acceptance'), 6)})
     for t in tasks:
@@ -483,7 +486,55 @@ def prd_plan(raw_input: dict[str, Any], idea: dict[str, Any], visitor: str) -> d
     return {'plan': plan, 'assumptions': _assumptions(answer), 'checks': all_checks(plan)}
 
 
-def prd_tasks(raw_input: dict[str, Any], idea: dict[str, Any], plan: dict[str, Any], visitor: str) -> dict[str, Any]:
+MAX_DIAGRAM_CHARS = 6000
+
+
+def clean_diagrams(raw: Any) -> dict[str, str]:
+    """The sequence and activity texts of the diagram bundle, when the browser has made one."""
+    raw = raw if isinstance(raw, dict) else {}
+    return {k: str(raw.get(k) or '').strip()[:MAX_DIAGRAM_CHARS] for k in ('sequence', 'activity') if str(raw.get(k) or '').strip()}
+
+
+def usecase_actors(usecase_text: str) -> dict[str, list[str]]:
+    """Every use case of the diagram with the actors linked to it, in the order written."""
+    model, _ = parse_usecase('', [(n, line) for n, line in enumerate(usecase_text.splitlines(), start=1)])
+    out: dict[str, list[str]] = {}
+    for uc in model.usecases:
+        ends = [r.src if r.dst == f'({uc})' else r.dst for r in model.rels if f'({uc})' in (r.src, r.dst)]
+        out[uc] = list(dict.fromkeys(a for a in ends if not a.startswith('(')))
+    return out
+
+
+def diagram_reference(idea: dict[str, Any], plan: dict[str, Any], diagrams: dict[str, str] | None = None) -> str:
+    """
+    What the diagrams show, as names the tasks must use exactly: the ERD's tables and columns, the use cases with
+    their actors and feature, the endpoints, and (when made) the sequence and activity texts.
+    """
+    lines = ['RUJUKAN DIAGRAM (tulis nama persis seperti di sini)']
+    try:
+        schema = parse_sql(plan['ddl'])
+        lines.append('Tabel di ERD:')
+        lines += [f"- {t['name']}: " + ', '.join(c['name'] for c in t['columns']) for t in schema['tables']]
+    except ValueError:
+        pass
+    feature_of = {' '.join(m['usecase'].lower().split()): m['feature'] for m in plan.get('usecase_features') or []}
+    usecases = usecase_actors(plan['usecase_text'])
+    if usecases:
+        lines.append('Use case di diagram (aktor -> use case, fitur):')
+        for uc, actors in usecases.items():
+            feature = feature_of.get(' '.join(uc.lower().split()), '')
+            lines.append(f"- {', '.join(actors) or '?'} -> {uc}" + (f' (fitur {feature})' if feature else ''))
+    lines.append('Endpoint di API Spec: ' + '; '.join(f"{a['method']} {a['path']}" for a in plan.get('api') or []))
+    phase_one = [f['name'] for f in idea.get('features') or [] if f.get('phase') == 1]
+    lines.append('Fitur Fase 1: ' + ', '.join(phase_one))
+    for kind, label in (('sequence', 'SEQUENCE DIAGRAM'), ('activity', 'ACTIVITY DIAGRAM')):
+        if (diagrams or {}).get(kind):
+            lines += ['', f'{label} YANG SUDAH DIBUAT (langkah task mengikuti alur ini):', diagrams[kind]]
+    return '\n'.join(lines)
+
+
+def prd_tasks(raw_input: dict[str, Any], idea: dict[str, Any], plan: dict[str, Any], visitor: str,
+              diagrams: dict[str, Any] | None = None) -> dict[str, Any]:
     data = clean_input(raw_input)
     idea = _earlier(normalize_idea, 'idea', idea, '1 (Ide)')
     plan = _earlier(normalize_plan, 'plan', plan, '2 (Rencana)')
@@ -491,7 +542,8 @@ def prd_tasks(raw_input: dict[str, Any], idea: dict[str, Any], plan: dict[str, A
     skill = data['constraints']['skill']
     limit = MAX_TASKS.get(skill, 30)
     content = (_brief(data) + '\n\nHASIL TAHAP 1 (IDE)\n' + json.dumps(idea, ensure_ascii=False) +
-               '\n\nHASIL TAHAP 2 (RENCANA)\n' + json.dumps(plan, ensure_ascii=False))
+               '\n\nHASIL TAHAP 2 (RENCANA)\n' + json.dumps(plan, ensure_ascii=False) +
+               '\n\n' + diagram_reference(idea, plan, clean_diagrams(diagrams)))
 
     def check(answer):
         tasks, problems = order_tasks(answer.get('tasks'))
@@ -499,7 +551,7 @@ def prd_tasks(raw_input: dict[str, Any], idea: dict[str, Any], plan: dict[str, A
             raise ValueError('daftar tasks kosong')
         if len(tasks) > limit:
             problems.append(f'Ada {len(tasks)} task, batasnya {limit}. Gabungkan task yang terlalu kecil.')
-        return tasks, problems + tasks_consistency(plan, tasks)
+        return tasks, problems + tasks_consistency(plan, tasks, idea)
 
     tasks, problems, answer = _ask('tasks', skill, content, check)
     return {'tasks': tasks[:limit], 'assumptions': _assumptions(answer), 'problems': problems}
@@ -550,6 +602,44 @@ def _data_dictionary(ddl: str) -> list[str]:
                 '|' + '|'.join('---' for _ in DICTIONARY_HEADERS) + '|',
                 *['| ' + ' | '.join(_cell(c) or '-' for c in row) + ' |' for row in rows], '']
     return out
+
+
+def _codes(items: list[str]) -> str:
+    return ', '.join(f'`{i}`' for i in items)
+
+
+def _tasks_markdown(tasks: list[dict[str, Any]]) -> list[str]:
+    """
+    An overview table, then every task written out with the feature, use case, tables and endpoints it touches,
+    so each one can be found again in the diagrams. Tasks from before those fields existed show what they have.
+    """
+    linked = any(t.get('feature') or t.get('usecase') for t in tasks)
+    head = '| ID | Judul | Fitur / Use case | Bergantung |' if linked else '| ID | Judul | Bergantung |'
+    body = ['Kerjakan berurutan; sebuah task baru dimulai setelah semua task di kolom "Bergantung" selesai. '
+            'Nama tabel, endpoint, dan use case sama persis dengan ERD, API Spec, dan diagram use case di atas.', '',
+            head, '|---|---|---|---|' if linked else '|---|---|---|']
+    for t in tasks:
+        where = ' / '.join(dict.fromkeys(x for x in (t.get('feature'), t.get('usecase')) if x)) or 'Fondasi'
+        cols = [t['id'], _cell(t.get('title', '')), *([_cell(where)] if linked else []),
+                ', '.join(t.get('depends_on') or []) or '-']
+        body.append('| ' + ' | '.join(cols) + ' |')
+    body += ['', '### Rincian', '']
+    for t in tasks:
+        body += [f"#### {t['id']}. {t.get('title', '')}", '']
+        if t.get('description'):
+            body += [t['description'], '']
+        facts = [('Fitur', t.get('feature')), ('Use case', t.get('usecase')),
+                 ('Tabel', _codes(t.get('tables') or [])), ('Endpoint', _codes(t.get('endpoints') or [])),
+                 ('Bergantung pada', ', '.join(t.get('depends_on') or [])), ('File', _codes(t.get('files') or []))]
+        facts = [f'- **{k}:** {v}' for k, v in facts if v]
+        if facts:
+            body += [*facts, '']
+        steps = [s for s in t.get('steps') or [] if str(s).strip()]
+        if steps:
+            body += ['**Langkah:**', '', *(f'{n}. {s}' for n, s in enumerate(steps, start=1)), '']
+        if t.get('acceptance'):
+            body += ['**Kriteria selesai:**', '', _bullets(t['acceptance']), '']
+    return body[:-1]
 
 
 def render_prd_markdown(state: dict[str, Any], date: str = '') -> str:
@@ -690,18 +780,7 @@ def render_prd_markdown(state: dict[str, Any], date: str = '') -> str:
             *[f"| {_cell(r['feature'])} | {_cell(r['sub_feature'])} | {_cell(', '.join(r['usecases']) or '-')} | "
               f"{_cell(', '.join(r['tables']) or '-')} | {_cell(r['endpoint'] or '-')} |" for r in rows]]))
 
-    if tasks:
-        body = ['Kerjakan berurutan; sebuah task baru dimulai setelah semua task di kolom "Bergantung" selesai.', '',
-                '| ID | Judul | Bergantung | File | Kriteria selesai |', '|---|---|---|---|---|',
-                *[f"| {t['id']} | {_cell(t['title'])} | {', '.join(t.get('depends_on') or []) or '-'} | "
-                  f"{_cell(', '.join(t.get('files') or []))} | {_cell('; '.join(t.get('acceptance') or []))} |"
-                  for t in tasks]]
-        detailed = [t for t in tasks if t.get('description')]
-        if detailed:
-            body += ['', '### Rincian', '', *[f"- **{t['id']}** {t['description']}" for t in detailed]]
-    else:
-        body = [pending]
-    sections.append(('Atomic Tasks', body))
+    sections.append(('Atomic Tasks', _tasks_markdown(tasks) if tasks else [pending]))
 
     body = [_bullets(_strings(state.get('assumptions'), 40))]
     issues = _strings(state.get('issues'), 40)

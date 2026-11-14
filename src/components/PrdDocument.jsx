@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { Download } from 'lucide-react';
 import { apiErrorMessage, downloadFile } from '../drawio';
+import AgentPrompts from './AgentPrompts';
 
 // The finished PRD as a document: contents on the left, the text on the right, and a
 // version picker. The page shows the same Markdown that "Unduh PRD.md" saves, rendered
@@ -227,6 +228,8 @@ export default function PrdDocument({ versions, onBack, onReuse, busy }) {
         {note && <p className="m-0 mb-3 text-sm text-muted">{note}</p>}
         {error && <p role="alert" className="m-0 mb-3 rounded-md bg-danger-bg px-3 py-2 text-sm text-danger">{error}</p>}
       </div>
+
+      <AgentPrompts key={version.n} state={version.state} />
 
       <div className="grid gap-6 rounded-[10px] border border-line bg-panel p-4 sm:p-6 lg:grid-cols-[230px_minmax(0,1fr)] lg:gap-10">
         <nav aria-label="Daftar isi PRD" className="lg:sticky lg:top-4 lg:self-start">

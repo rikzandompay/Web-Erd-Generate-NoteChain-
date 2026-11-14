@@ -73,6 +73,15 @@ def plan_consistency(idea: dict[str, Any], plan: dict[str, Any]) -> list[str]:
         if key not in covered:
             problems.append(f'Fitur Fase 1 "{feature["name"]}" belum punya use case.')
 
+    # User flows ↔ MVP features: the sequence and activity diagrams of a feature are drawn from its flow
+    flows = {_key(fl['feature']) for fl in plan.get('user_flows') or [] if fl.get('feature')}
+    for fl in plan.get('user_flows') or []:
+        if fl.get('feature') and _key(fl['feature']) not in features:
+            problems.append(f'Alur "{fl["name"]}" dikaitkan ke "{fl["feature"]}", yang bukan fitur Fase 1.')
+    for key, feature in features.items():
+        if key not in flows:
+            problems.append(f'Fitur Fase 1 "{feature["name"]}" belum punya alur di user_flows (isi kolom feature).')
+
     # MVP sub-features ↔ tables and endpoints
     try:
         tables = {t['name'].lower() for t in parse_sql(plan.get('ddl', ''))['tables']}
@@ -94,17 +103,63 @@ def plan_consistency(idea: dict[str, Any], plan: dict[str, Any]) -> list[str]:
     return problems
 
 
-def tasks_consistency(plan: dict[str, Any], tasks: list[dict[str, Any]]) -> list[str]:
-    """Every endpoint of the plan is built by some task. A path shared by several methods must be named with its method."""
-    text = '\n'.join(' '.join([t.get('title', ''), t.get('description', ''), *t.get('acceptance', []), *t.get('files', [])])
-                     for t in tasks)
+def _task_text(t: dict[str, Any]) -> str:
+    return ' '.join([t.get('title', ''), t.get('description', ''), *t.get('steps', []), *t.get('acceptance', []),
+                     *t.get('files', []), *t.get('endpoints', [])])
+
+
+# "POST /api/donasi" written anywhere in a task; trailing punctuation is not part of the path
+_NAMED_ENDPOINT = re.compile(r'\b(GET|POST|PUT|PATCH|DELETE)\s+(/[^\s`\'",;()\[\]?#]*)')
+
+
+def tasks_consistency(plan: dict[str, Any], tasks: list[dict[str, Any]], idea: dict[str, Any] | None = None) -> list[str]:
+    """
+    Do the tasks build exactly what the diagrams show?
+      • every endpoint of the API is built by some task (a path shared by several methods must be named with its method)
+      • every table of the ERD is created by some task, and every use case of the diagram has a task
+      • a task names only tables, endpoints, use cases and MVP features that exist
+    """
+    problems: list[str] = []
     api = [a for a in plan.get('api') or [] if a.get('path')]
     methods: dict[str, int] = {}
     for a in api:
         methods[endpoint_key(a['path'])] = methods.get(endpoint_key(a['path']), 0) + 1
-    return [f'Endpoint "{a["method"]} {a["path"]}" belum dikerjakan di task mana pun.'
-            for a in api
-            if not _endpoint_pattern(a['path'], a['method'] if methods[endpoint_key(a['path'])] > 1 else '').search(text)]
+    text = '\n'.join(_task_text(t) for t in tasks)
+    problems += [f'Endpoint "{a["method"]} {a["path"]}" belum dikerjakan di task mana pun.'
+                 for a in api
+                 if not _endpoint_pattern(a['path'], a['method'] if methods[endpoint_key(a['path'])] > 1 else '').search(text)]
+
+    try:
+        tables = {t['name'].lower(): t['name'] for t in parse_sql(plan.get('ddl', ''))['tables']}
+    except ValueError:
+        tables = {}                              # already reported by the SQL check
+    lines = [(n, line) for n, line in enumerate(plan.get('usecase_text', '').splitlines(), start=1)]
+    usecases = {_key(u): u for u in parse_usecase('', lines)[0].usecases}
+    features = {_key(f['name']) for f in mvp_features(idea)} if idea else set()
+    patterns = [_endpoint_pattern(a['path'], a['method']) for a in api]
+
+    for t in tasks:
+        tid = t.get('id', '?')
+        for table in t.get('tables') or []:
+            if tables and table.lower() not in tables:
+                problems.append(f'{tid} memakai tabel "{table}" yang tidak ada di skema SQL (ERD).')
+        named = [*(t.get('endpoints') or []),
+                 *(f'{m} {p}' for m, p in _NAMED_ENDPOINT.findall(' '.join([t.get('title', ''), t.get('description', ''),
+                                                                             *t.get('steps', [])])))]
+        for endpoint in dict.fromkeys(e.rstrip('.:') for e in named):
+            if api and not any(p.fullmatch(endpoint.strip()) for p in patterns):
+                problems.append(f'{tid} menyebut endpoint "{endpoint}" yang tidak ada di API Spec.')
+        if t.get('usecase') and usecases and _key(t['usecase']) not in usecases:
+            problems.append(f'{tid} merujuk use case "{t["usecase"]}" yang tidak ada di diagram use case.')
+        if t.get('feature') and features and _key(t['feature']) not in features:
+            problems.append(f'{tid} merujuk fitur "{t["feature"]}" yang bukan fitur Fase 1.')
+
+    built = {table.lower() for t in tasks for table in t.get('tables') or []}
+    problems += [f'Tabel "{name}" di ERD belum dibuat di task mana pun (isi kolom tables).'
+                 for key, name in tables.items() if key not in built]
+    done = {_key(t['usecase']) for t in tasks if t.get('usecase')}
+    problems += [f'Use case "{name}" belum punya task (isi kolom usecase).' for key, name in usecases.items() if key not in done]
+    return problems
 
 
 def traceability(idea: dict[str, Any], plan: dict[str, Any]) -> list[dict[str, Any]]:
